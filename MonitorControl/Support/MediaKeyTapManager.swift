@@ -179,7 +179,7 @@ class MediaKeyTapManager: MediaKeyTapDelegate {
     }
     self.mediaKeyTap?.stop()
     // returning an empty array listens for all mediakeys in MediaKeyTap
-    if keys.count > 0 {
+    if keys.count > 0, Self.readPrivileges(prompt: false) {
       self.mediaKeyTap = MediaKeyTap(delegate: self, on: KeyPressMode.keyDownAndUp, for: keys, observeBuiltIn: true)
       self.mediaKeyTap?.start()
     }
@@ -204,14 +204,7 @@ class MediaKeyTapManager: MediaKeyTapDelegate {
     return true
   }
 
-  static func acquirePrivileges(firstAsk: Bool = false) {
-    if !self.readPrivileges(prompt: true), !firstAsk {
-      let alert = NSAlert()
-      alert.messageText = NSLocalizedString("Shortcuts not available", comment: "Shown in the alert dialog")
-      alert.informativeText = NSLocalizedString("You need to enable MonitorControl in System Settings > Security and Privacy > Accessibility for the keyboard shortcuts to work", comment: "Shown in the alert dialog")
-      alert.runModal()
-    }
-  }
+  static func acquirePrivileges(firstAsk: Bool = false) {}
 
   static func readPrivileges(prompt: Bool) -> Bool {
     let options: NSDictionary = [kAXTrustedCheckOptionPrompt.takeRetainedValue() as NSString: prompt]
