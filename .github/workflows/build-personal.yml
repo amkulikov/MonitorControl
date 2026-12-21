@@ -1,0 +1,111 @@
+name: Build Personal Offline Release
+
+on:
+  push:
+    branches:
+      - personal
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: macos-15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Extract app version
+        id: version
+        run: |
+          VERSION="$(awk '
+            /isa = XCBuildConfiguration;/ { mv = ""; is_mc = 0 }
+            /MARKETING_VERSION = / { mv = $3; gsub(/;/, "", mv) }
+            /PRODUCT_BUNDLE_IDENTIFIER = app\.monitorcontrol\.MonitorControl;/ { is_mc = 1 }
+            /name = Release;/ && is_mc && mv != "" { print mv; exit }
+          ' MonitorControl.xcodeproj/project.pbxproj)"
+          VERSION="${VERSION:-4.4.0}"
+          echo "VERSION=${VERSION}"
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+
+      - name: Build Release (unsigned universal)
+        run: |
+          xcodebuild \
+            -project MonitorControl.xcodeproj \
+            -scheme MonitorControl \
+            -configuration Release \
+            -derivedDataPath build/DerivedData \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            DEVELOPMENT_TEAM="" \
+            CODE_SIGN_STYLE=Manual \
+            build
+
+      - name: Verify app bundle
+        run: |
+          set -euo pipefail
+          APP="build/DerivedData/Build/Products/Release/MonitorControl.app"
+          test -d "$APP"
+
+          echo "=== Main binary architecture ==="
+          file "$APP/Contents/MacOS/MonitorControl"
+
+          echo "=== CFBundleShortVersionString ==="
+          SHORT_VER="$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$APP/Contents/Info.plist")"
+          echo "CFBundleShortVersionString=${SHORT_VER}"
+          test -n "$SHORT_VER"
+
+          echo "=== LoginItem Helper ==="
+          HELPER="$APP/Contents/Library/LoginItems/MonitorControlHelper.app"
+          test -d "$HELPER"
+          file "$HELPER/Contents/MacOS/MonitorControlHelper"
+
+          echo "=== Checking absence of Sparkle and .github ==="
+          if find "$APP" -iname "*Sparkle*" | grep -q .; then
+            echo "ERROR: Unexpected Sparkle files found in app bundle!" >&2
+            find "$APP" -iname "*Sparkle*" >&2
+            exit 1
+          fi
+          if test -e "$APP/Contents/Resources/.github"; then
+            echo "ERROR: .github directory was unexpectedly copied into Resources!" >&2
+            exit 1
+          fi
+
+      - name: Package MonitorControl.zip
+        run: |
+          ditto -c -k --sequesterRsrc --keepParent \
+            build/DerivedData/Build/Products/Release/MonitorControl.app \
+            MonitorControl.zip
+          ls -lh MonitorControl.zip
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: MonitorControl-personal
+          path: MonitorControl.zip
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          TAG="v${VERSION}-personal"
+          TITLE="MonitorControl ${VERSION} (Personal Offline)"
+          NOTES="Personal offline build of MonitorControl ${VERSION} (Sparkle, auto-update UI, and Donate removed)."
+
+          git tag -f "$TAG" "$GITHUB_SHA"
+          git push -f origin "refs/tags/${TAG}"
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" MonitorControl.zip --clobber
+            gh release edit "$TAG" --title "$TITLE" --notes "$NOTES" --latest
+          else
+            gh release create "$TAG" MonitorControl.zip \
+              --title "$TITLE" \
+              --notes "$NOTES" \
+              --latest
+          fi
